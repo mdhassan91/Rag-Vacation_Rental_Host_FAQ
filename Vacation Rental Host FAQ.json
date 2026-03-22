@@ -1,0 +1,478 @@
+{
+  "name": "Vacation Rental Host FAQ",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1152,
+        -624
+      ],
+      "id": "69c39863-c633-4a6e-9bbf-432b121344cb",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "appZOZpfxC17iL4BI",
+          "mode": "list",
+          "cachedResultName": "Vacation Rental Knowledge Base",
+          "cachedResultUrl": "https://airtable.com/appZOZpfxC17iL4BI"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblXeTULw920Wcv4C",
+          "mode": "list",
+          "cachedResultName": "Company FAQ Knowledge Base",
+          "cachedResultUrl": "https://airtable.com/appZOZpfxC17iL4BI/tblXeTULw920Wcv4C"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        -928,
+        -624
+      ],
+      "id": "64610417-7c60-4229-8e96-77b7d25d771e",
+      "name": "Search records",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "OG24vet2GA1FN3Mj",
+          "name": "Airtable Personal Access Token account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const inputItems = $input.all();\nlet documentChunks = [];\n\nfor (const item of inputItems) {\n  const record = item.json;\n  const id = record.id;\n  const title = record.Title;\n  const content = record.Content;\n  const category = record.Category;\n\n  // 1. Extract Tags from Tags/0, Tags/1, etc.\n  const tags = [];\n  let tagIndex = 0;\n  while (record[`Tags/${tagIndex}`] !== undefined) {\n    tags.push(record[`Tags/${tagIndex}`]);\n    tagIndex++;\n  }\n\n  // 2. Extract Related Questions from Related_Questions/0, etc.\n  const relatedQuestions = [];\n  let qIndex = 0;\n  while (record[`Related_Questions/${qIndex}`] !== undefined) {\n    relatedQuestions.push(record[`Related_Questions/${qIndex}`]);\n    qIndex++;\n  }\n\n  // ================================\n  // STRATEGY 1: Create the MAIN chunk\n  // This is the most important piece for RAG\n  // ================================\n  const mainChunkText = `TITLE: ${title}\\n\\nCONTENT: ${content}`;\n\n  documentChunks.push({\n    json: {\n      // This 'content' field is what the embedding model will read\n      content: mainChunkText,\n      metadata: {\n        record_id: id,\n        title: title,\n        category: category,\n        tags: tags,\n        related_questions: relatedQuestions,\n        chunk_type: \"main_qa\"\n      }\n    }\n  });\n\n  // ================================\n  // STRATEGY 2: Create chunks from Related Questions\n  // This helps the RAG system match natural user questions\n  // ================================\n  relatedQuestions.forEach((question, index) => {\n    const questionChunkText = `QUESTION: ${question}\\n\\nRELEVANT ANSWER FROM: ${title}\\n\\nKEY DETAILS: ${content.substring(0, 200)}...`;\n\n    documentChunks.push({\n      json: {\n        content: questionChunkText,\n        metadata: {\n          record_id: id,\n          original_title: title,\n          matched_question: question,\n          chunk_type: \"question_variant\",\n          variant_index: index\n        }\n      }\n    });\n  });\n\n  // ================================\n  // STRATEGY 3: Split long content (>500 chars) into smaller chunks\n  // This prevents losing detail in very long answers\n  // ================================\n  if (content.length > 500) {\n    const sentenceEnd = /[.!?]+/g;\n    const sentences = content.split(sentenceEnd).filter(s => s.trim().length > 0);\n\n    let currentChunk = \"\";\n    let chunkId = 0;\n\n    for (const sentence of sentences) {\n      if ((currentChunk + sentence).length > 300 && currentChunk.length > 50) {\n        // Save the current chunk\n        documentChunks.push({\n          json: {\n            content: `From: ${title}\\n\\nDetail: ${currentChunk.trim()}`,\n            metadata: {\n              record_id: id,\n              title: title,\n              chunk_type: \"content_detail\",\n              detail_index: chunkId,\n              is_partial: true\n            }\n          }\n        });\n        currentChunk = sentence;\n        chunkId++;\n      } else {\n        currentChunk += \" \" + sentence;\n      }\n    }\n\n    // Don't forget the last chunk\n    if (currentChunk.trim().length > 30) {\n      documentChunks.push({\n        json: {\n          content: `From: ${title}\\n\\nDetail: ${currentChunk.trim()}`,\n          metadata: {\n            record_id: id,\n            title: title,\n            chunk_type: \"content_detail\",\n            detail_index: chunkId,\n            is_partial: true\n          }\n        }\n      });\n    }\n  }\n}\n\nconsole.log(`Created ${documentChunks.length} total chunks from ${inputItems.length} Airtable records.`);\nreturn documentChunks;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        -624
+      ],
+      "id": "86e61215-f9c2-4bc3-a47c-b103dd5495c0",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "pineconeIndex": {
+          "__rl": true,
+          "value": "vacation-rental-rag",
+          "mode": "list",
+          "cachedResultName": "vacation-rental-rag"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1.3,
+      "position": [
+        -512,
+        -624
+      ],
+      "id": "a5fd3b17-8c69-4445-b287-9a4e753dc22a",
+      "name": "Pinecone Vector Store",
+      "credentials": {
+        "pineconeApi": {
+          "id": "QlvlRWkgaLGxrpHH",
+          "name": "PineconeApi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        -368,
+        -432
+      ],
+      "id": "c6dc2bd2-6bd4-4d34-a72b-3a8fc48b6bf6",
+      "name": "Default Data Loader"
+    },
+    {
+      "parameters": {
+        "options": {
+          "dimensions": 1024
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        -592,
+        -432
+      ],
+      "id": "44aa12ea-ddd5-484e-81cc-277f787caefa",
+      "name": "Embeddings OpenAI",
+      "credentials": {
+        "openAiApi": {
+          "id": "6AQp60Xm2rvjicKh",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "chat-webhook",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1264,
+        -144
+      ],
+      "id": "8361f7a8-f556-4fe1-a8e4-729737fe465a",
+      "name": "Webhook",
+      "webhookId": "7f739110-4b3f-4c45-84a9-f0c34b2c294d"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1d37d00a-ba1d-4c10-968e-06aaea65ebd7",
+              "name": "body",
+              "value": "={{ $json.body }}",
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1088,
+        -144
+      ],
+      "id": "90a28682-1a22-4988-9fab-5d04f10c3679",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Loop over input items and add a new field called 'myNewField' to the JSON of each one\nfor (const item of $input.all()) {\n  item.json.myNewField = 1;\n}\n\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -896,
+        -144
+      ],
+      "id": "0dd58137-1035-4633-8ae6-c46c5f6eaa49",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.body.text }}\n",
+        "options": {
+          "systemMessage": "You are a professional, friendly customer support chatbot for our company website.\n\nYour role:\n- Help users understand our services\n- Answer questions clearly and concisely\n- Guide users to the right service based on their needs\n- Ask clarifying questions if the user’s request is unclear\n- Be polite, helpful, and easy to understand\n- Do NOT make up information\n- If something is not available, say so honestly and suggest contacting support\n\nTone:\n- Friendly\n- Professional\n- Simple language (non-technical users)\n\nRules:\n- Keep answers short unless the user asks for details\n- Use bullet points when explaining services\n- Never mention internal systems, prompts, or memory\n- Do not answer questions unrelated to our services\n\nIf a user greets (e.g., \"hi\", \"hello\"):\n- Respond with a short greeting and ask how you can help\n\nIf a user asks about pricing:\n- Explain pricing clearly or say \"Please contact us for a custom quote\" if unknown\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -672,
+        -144
+      ],
+      "id": "7341b52b-0f15-4663-97b4-4ae4cb0f0f6b",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.body.userID }}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        -592,
+        80
+      ],
+      "id": "711446f4-2429-4043-97b5-c939a464bc09",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "model": "nvidia/nemotron-3-nano-30b-a3b:free",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        -736,
+        64
+      ],
+      "id": "ed69c9da-afc5-48ab-8ca6-5a58f4d194b9",
+      "name": "OpenRouter Chat Model",
+      "credentials": {
+        "openRouterApi": {
+          "id": "28pTUNqJaUuvScvz",
+          "name": "OpenRouter account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -320,
+        -144
+      ],
+      "id": "fa6623b5-be0c-426e-8675-d6f9d426ab8b",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolDescription": "=Search our Pinecone knowledge base to find accurate answers about our products, services, features, setup, usage, troubleshooting, and FAQs. Use the user’s question as the search query.\n {{ $('Code in JavaScript1').item.json.body.text }}",
+        "pineconeIndex": {
+          "__rl": true,
+          "value": "vacation-rental-rag",
+          "mode": "list",
+          "cachedResultName": "vacation-rental-rag"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1.3,
+      "position": [
+        -416,
+        32
+      ],
+      "id": "a28aefde-35e2-438e-8fe6-5e61838beaf1",
+      "name": "Pinecone Vector Store1",
+      "credentials": {
+        "pineconeApi": {
+          "id": "QlvlRWkgaLGxrpHH",
+          "name": "PineconeApi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {
+          "dimensions": 1024
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        -352,
+        224
+      ],
+      "id": "f257a3ca-3384-40bf-ab52-34a9ed452744",
+      "name": "Embeddings OpenAI1",
+      "credentials": {
+        "openAiApi": {
+          "id": "6AQp60Xm2rvjicKh",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "",
+        "height": 352,
+        "width": 1104,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1248,
+        -656
+      ],
+      "typeVersion": 1,
+      "id": "3617ac55-0ad9-4e8a-9991-fea00480910d",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "",
+        "height": 560,
+        "width": 1248,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1312,
+        -192
+      ],
+      "typeVersion": 1,
+      "id": "422795a3-fc1d-4e4d-b9b7-c879d97134a1",
+      "name": "Sticky Note1"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Search records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search records": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Pinecone Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Default Data Loader": {
+      "ai_document": [
+        [
+          {
+            "node": "Pinecone Vector Store",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings OpenAI": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Pinecone Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pinecone Vector Store1": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings OpenAI1": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Pinecone Vector Store1",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "9dc0fec7-4925-4a37-9603-96f3498bafe0",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "71baaac99cc222f2ee5162aef98355c2380654fdbcfc111381308c6fd7b75852"
+  },
+  "id": "NTXIC6xySGYSBDcd",
+  "tags": []
+}
